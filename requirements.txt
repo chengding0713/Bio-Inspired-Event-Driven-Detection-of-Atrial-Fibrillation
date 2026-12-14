@@ -1,0 +1,13 @@
+# Python 3.11; versions used for the paper
+torch==2.6.0          # CUDA 12.4 build; CPU works for the spiking network
+numpy==2.4.6
+pandas==2.3.3
+scipy==1.17.1
+scikit-learn==1.9.1
+matplotlib==3.11.2
+pyarrow==25.0.1
+duckdb==1.5.5
+wfdb==4.3.1
+pyyaml==6.0.3
+pillow==12.3.0
+neurokit2==0.2.13     # only for upstream ECG helpers

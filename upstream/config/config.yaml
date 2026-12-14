@@ -1,0 +1,94 @@
+# Paths point at the real locations found in Phase 0 (2026-09-27).
+# Raw data stays on G: (USB 2.0 drive, slow) and is never modified.
+data_mode: dev              # dev | full   (no MIMIC-III Demo on this machine; dev = subject subset)
+paths:
+  # MIMIC-III Waveform Database Matched Subset v1.0: 10 zips, never unzipped in full
+  waveform_zips: G:/mimic3wdb-matched/1.0
+  # header index built by tools/scan_index.py (all .hea text of every zip)
+  waveform_header_index: G:/mimic3wdb-matched/tools/index
+  # records with PLETH + an ECG lead, extracted with original pXX/pXXNNNN layout
+  waveforms: G:/mimic3wdb-matched/ppg_ecg
+  clinical_full: G:/mimic-iii-clinical-database-1.4   # *.csv (+ *.csv.gz); CHARTEVENTS only .csv.gz
+  clinical_demo: null
+  mcmed_zip: G:/multimodal-clinical-monitoring-in-the-emergency-department-mc-med-1.0.0.zip
+  mcmed_tables: data/raw/mcmed/data                   # extracted from mcmed_zip (v1.0.0)
+  mcmed_waveforms_extracted: data/derived/mcmed_waveforms
+  mcmed_split: data/raw/mcmed/data/split_random_train.csv   # also _val/_test; chrono_* for robustness
+  derived: data/derived
+  reports: outputs/reports
+  runs: outputs/runs
+postgres_dsn: null
+dev_limit_subjects: 200     # MIMIC dev set size
+dev_limit_visits: 500       # MC-MED dev set size (from official random train split)
+seed: 2026
+signal:
+  fs: 125
+  bandpass_hz: [0.5, 8.0]
+  segment_sec: 10
+  window_min_candidates: [5, 10, 15]
+  # Gate 2: window [t - delta - offset, t - offset]; offset chosen on inner validation folds (Phase 5)
+  offset_min_candidates:
+    mimic: [-30, -15, -10, -5, 0, 5, 15, 30]   # widened: CHARTTIME is mostly rounded to the hour
+    mcmed: [0, 5, 15, 30]                      # windows end at or before the self-report
+  offset_min_sensitivity:
+    mcmed: [-30, -15, -10, -5]                 # reported as sensitivity analysis only
+  sqi_min_pass_ratio: 0.7
+  sqi:                       # per 10-s segment pass rule (src/signal/sqi.py)
+    min_finite: 0.9
+    max_flat: 0.2
+    max_clip: 0.05
+    min_template_corr: 0.86  # Li & Clifford 2012 style template-matching threshold
+  baseline_min: 60           # personal baseline = the 60 min before the window (causal)
+  baseline_min_pass_minutes: 5   # baseline usable if >= 5 min of passing segments in those 60 min
+  rhythm_lookback_h: 4
+  # MC-MED AF screen: ECG RR nRMSSD cut-off, Youden-optimal vs charted MIMIC rhythm
+  # (dev ECG check, AUROC 0.90, sens 0.94, spec 0.88; recalibrate on the full MIMIC check)
+  af_nrmssd_cutoff: 0.0908
+labels_build:              # confirmed at Gate 2 (2026-09-27)
+  coverage_min: 0.9                     # window counts as covered if >= 90% has signal
+  deep_sedation_lookback_h: 4           # pain event flagged if latest RASS/SAS within 4 h is deep
+  mcmed_prepost:
+    pre_score_min: 60                   # pre score: latest in [ta-60, ta]
+    post_score_min: [30, 120]           # post score: first in [ta+30, ta+120]
+    # primary PPG windows: the pain-event windows before the pre score and before the post score
+    primary_windows: score_windows
+    # secondary (event-locked curves): long windows around administration
+    pre_window_min: [-30, 0]
+    post_window_min: [30, 120]
+  mcmed_agitation_window_min: [-30, 0]
+labels_file: config/labels.yaml           # generated after Gate 1
+mcmed_meds_file: config/mcmed_meds.yaml   # generated after Gate 1
+cv:
+  n_outer: 5
+  n_inner: 3
+  seed: 2026
+models:
+  # verified 2026-09-27 (Nokia-Bell-Labs/papagei-foundation-model README; Zenodo 13983110):
+  # ResNet1DMoE(in_channels=1, base_filters=32, kernel_size=3, stride=2, groups=1, n_block=18,
+  # n_classes=512, n_experts=3); input 10 s @ 125 Hz (1250 samples), band-passed; output[0] = 512-d.
+  # Pre-training data: VitalDB, MIMIC-III, MESA -> MIMIC-III overlap must be disclosed.
+  papagei_weights: weights/papagei_s.pt
+  # verified 2026-09-27 (maxxu05/pulseppg, arXiv 2502.01108; Zenodo 10.5281/zenodo.17270930, MIT):
+  # 1D ResNet-26 encoder, pre-trained on 4-min segments @ 50 Hz, no filtering, person-specific
+  # z-normalisation; temporal pooling -> 512-d for variable-length input.
+  pulseppg_weights: weights/pulseppg/
+  pulseppg_fs: 50
+  pulseppg_input_min: 4
+llm:
+  backend: transformers     # vllm has no native Windows build; transformers (+bitsandbytes) or WSL vllm
+  model: Qwen/Qwen2.5-7B-Instruct   # RTX 3090 24 GB
+  temperature: 0.3
+  n_samples: 3
+genai:
+  prompt_version: v2             # src/genai/prompts/v2.md; FROZEN by the user 2026-09-27 (v1 kept for the record)
+  prompt_sha256: 7b16a3df8ff793f3d9f7a9536ed9e7759244612e08945819b7c1b62c789dcfe6
+  main_run_after: phase5_full_embeddings   # user decision 2026-09-27: GPU goes to embeddings first
+  hf_cache: F:/hf-cache/hub      # snapshot_download(HF_HOME=F:/hf-cache) stores models under hub/; C: is nearly full
+
+gate3:                     # user decisions 2026-09-29 (outputs/reports/phase5_gate3.md)
+  window_convention: offset_ge0          # main analysis: windows end at or before charting; +-30 = sensitivity
+  main_model: M0+PPG_lr                  # FROZEN perception model for Phase 6/7 (no further tuning)
+  mimic_main_run: outputs/runs/20260928-155421_phase5_mimic_full_offset_ge0   # per-fold windows
+  mimic_main_run_emb: phase5/mimic_full_emb_offset_ge0
+  framing: agitation_primary             # ICU: RASS primary, SAS secondary; pain reported as largely null
+  mcmed_supplementary_within_cv: true    # patient-grouped CV over all MC-MED patients (supplementary)

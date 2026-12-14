@@ -1,0 +1,63 @@
+# Gate 1 decisions (2026-09-27). Source vocabularies: outputs/reports/phase1/value_vocab.csv
+# Route: A (MIMIC trained and evaluated within-cohort; MC-MED for RQ1a and transfer).
+route: A
+# Gate 2 (2026-09-27): definitions confirmed; windows/offsets in config.yaml (signal, labels_build)
+weak_labels: false         # restraint / PRN bolus / nursing-note labels not used for now
+
+mimic:
+  pain:
+    # CareVue 524 "Pain Level (Rest)" + MetaVision 223791 "Pain Level".
+    # 1044 duplicates 524 at 99.4% of (subject, charttime) keys -> not used.
+    itemids: {carevue: [524], metavision: [223791]}
+    # Map from VALUE text only. MetaVision VALUENUM stores "Unable to Score" and empty VALUE as 0.
+    value_map:
+      carevue_regex: '^(\d+)-'          # "5-Moderate" -> 5
+      metavision:
+        "None": 0              # 85k rows; the literal string "None" (pandas CSV readers turn it into NaN!)
+        "None to Mild": 1
+        "Mild": 2
+        "Mild to Moderate": 3
+        "Mild to Moderate.": 4
+        "Moderate": 5
+        "Moderate to Severe": 6
+        "Moderate to Severe.": 7
+        "Severe": 8
+        "Severe to Worse": 9
+        "Worst": 10
+    unable_values: ["Unable to score", "Unable to Score"]   # excluded from binary; kept as descriptive target population
+    binary: {pos: ">=4", neg: "<=3"}   # negatives from level only (Pain Present = No NOT used)
+    flag_deep_sedation: true           # mark pain labels charted while RASS <= -3 / SAS <= 2 (sensitivity analysis)
+  agitation:
+    primary:
+      scale: RASS
+      itemids: {metavision: [228096]}
+      value: VALUENUM                   # -5..+4, verified
+      binary: {pos: ">=1", neg: [0, -1], gray: [-2], deep: "<=-3"}
+    secondary:
+      scale: SAS                        # the only agitation scale in CareVue
+      itemids: {carevue: [1337], metavision: [223753]}
+      value_map:
+        "Unarousable": 1
+        "Very Sedated": 2
+        "Sedated": 3
+        "Calm/Cooperative": 4
+        "Agitated": 5
+        "Very Agitated": 6
+        "Danger Agitation": 7
+      binary: {pos: ">=5", neg: [4], gray: [3], deep: "<=2"}
+  exclude_error_rows: true              # CHARTEVENTS.ERROR = 1
+  rhythm_itemids: {carevue: [212], metavision: [220048]}   # Phase 3 arrhythmia exclusion
+  # Phase 3: rhythm VALUE -> category. PRV is computed only for 'sinus'. Unmatched -> 'unknown'.
+  # Regexes are matched case-insensitively against VALUE, first match wins.
+  rhythm_categories:
+    af_flutter: 'atrial fib|^af \(|atrial flutter|a flut'
+    paced: 'paced|pace\b|wand.atrial pace|wap \('
+    other_arrhythmia: 'junctional|^jr |^jt |supravent|svt|parox|pat \(|pjt|multfocal|mat \(|2nd|3rd|comp heart block|wenckebach|vent|vt \(|vf \(|idioventricular|asystole'
+    sinus: 'sinus|^sr |^st |^sb |^sa |1st|bundle branch'
+
+mcmed:
+  pain:
+    source: Chart
+    binary: {pos: ">=4", neg: "<=3"}
+    binary_severe: {pos: ">=7"}
+    regression: [0, 10]
